@@ -12,7 +12,7 @@ window.CLB_DATA = {
   "currency": "VND",
   "current_month": "2026-12",
   "unit_note": "Số liệu lấy từ sổ quỹ Excel của CLB: nhật ký thu chi và bảng theo dõi nộp quỹ. Bản công khai chỉ hiển thị họ tên, chức vụ, năm sinh, ngày tham gia và tình trạng nộp quỹ — số điện thoại, địa chỉ và ngày sinh không đăng tải. Mọi chỉnh sửa số liệu do Ban chủ nhiệm thực hiện trên file nguồn rồi cập nhật lại trang này.",
-  "published_at": "2026-12-08 09:56"
+  "published_at": "2026-12-08 10:15"
  },
  "members": [
   {

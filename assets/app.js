@@ -12,6 +12,8 @@ const LS_KEY = 'clb-hungthinh-quy-qlb.v1';
 /* Ban cong khai: chi xem, khong luu, khong sua duoc. */
 const PUBLIC_MODE = window.CLB_PUBLIC === true ||
   (typeof location !== 'undefined' && /[?&]che=xem\b/.test(location.search));
+/* Ban dung tren Qoder Sites: so lieu nam tren may chu, moi thiet bi cung thay. */
+const BACKEND = (typeof window !== 'undefined' && window.CLB_BACKEND) || null;
 
 function blankState() {
   const s = JSON.parse(JSON.stringify(SEED));
@@ -32,7 +34,7 @@ function blankState() {
 let S = load();
 
 function load() {
-  if (PUBLIC_MODE) return blankState();
+  if (PUBLIC_MODE || BACKEND) return blankState();
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return blankState();
@@ -57,6 +59,7 @@ let saveTimer = null;
 function persist() {
   if (PUBLIC_MODE) return;
   S._edited = true;
+  if (BACKEND) return schedulePush();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
@@ -65,6 +68,119 @@ function persist() {
       paintStamp();
     } catch (e) { toast('Không lưu được vào trình duyệt: ' + e.message, 'err'); }
   }, 250);
+}
+
+/* ------------------------------------------- 1b. Đồng bộ máy chủ (Sites) */
+
+const sync = { state: 'idle', rev: 0, at: null, error: '', timer: null, pending: false, serverRev: null };
+const SYNC_LABEL = {
+  loading: 'Đang tải số liệu…', synced: 'Đã đồng bộ', dirty: 'Chưa lưu…',
+  pushing: 'Đang lưu…', conflict: 'Xung đột bản sửa', offline: 'Mất kết nối máy chủ', fresh: 'Bản nhúng Excel'
+};
+
+function validRemote(obj) {
+  return !!obj && typeof obj === 'object' && Array.isArray(obj.members) &&
+    Array.isArray(obj.transactions) && Array.isArray(obj.dues);
+}
+
+async function api(path, init) {
+  const res = await fetch(BACKEND.base + path, Object.assign({
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    signal: AbortSignal.timeout(20000)
+  }, init || {}));
+  let body = null;
+  try { body = await res.json(); } catch (e) { body = null; }
+  if (!res.ok) {
+    const err = new Error((body && typeof body.error === 'string' ? body.error : 'http_' + res.status));
+    err.status = res.status; err.body = body; throw err;
+  }
+  return body;
+}
+
+function statePayload() {
+  return { members: S.members, dues: S.dues, transactions: S.transactions, settings: S.settings };
+}
+
+async function pullState() {
+  sync.state = 'loading'; paintChrome(); paintStamp();
+  try {
+    const r = await api('/api/state');
+    if (r && r.found && validRemote(r.data)) {
+      const base = blankState();
+      S = {
+        meta: base.meta, members: r.data.members, dues: r.data.dues, transactions: r.data.transactions,
+        summary: base.summary, reconciliation: base.reconciliation, warnings: base.warnings,
+        dues_month_columns: base.dues_month_columns,
+        settings: Object.assign(base.settings, r.data.settings || {}),
+        _edited: false, _savedAt: r.updated_at || null, _remote: true
+      };
+      sync.rev = r.rev; sync.at = r.updated_at; sync.state = 'synced'; sync.error = '';
+      syncMonthInput();
+      toast('Đã tải số liệu từ máy chủ (lần sửa ' + (r.updated_at ? new Date(r.updated_at).toLocaleString('vi-VN') : '—') + ')', 'ok');
+    } else {
+      sync.rev = 0; sync.state = 'fresh';
+      toast('Máy chủ chưa có dữ liệu — đang dùng bản trích từ Excel. Sửa xong nhớ bấm Lưu.', 'info');
+    }
+  } catch (e) {
+    sync.state = 'offline'; sync.error = e.message;
+    toast('Không tải được số liệu từ máy chủ (' + e.message + '). Thay đổi lúc này chỉ giữ trong trình duyệt.', 'err');
+  }
+  refresh(); paintChrome(); paintStamp();
+}
+
+function schedulePush() {
+  if (sync.state === 'offline') { localFallback(); return; }
+  sync.state = 'dirty'; paintChrome(); paintStamp();
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(pushNow, 700);
+}
+
+async function pushNow() {
+  clearTimeout(sync.timer);
+  if (sync.state === 'pushing') { sync.pending = true; return; }
+  if (sync.state === 'offline') { localFallback(); return; }
+  sync.state = 'pushing'; paintChrome(); paintStamp();
+  try {
+    const r = await api('/api/state', {
+      method: 'PUT', body: JSON.stringify({ data: statePayload(), base_rev: sync.rev })
+    });
+    sync.rev = r.rev; sync.at = r.updated_at; sync.state = 'synced'; sync.error = '';
+    S._savedAt = r.updated_at;
+    if (sync.pending) { sync.pending = false; return pushNow(); }
+  } catch (e) {
+    if (e.status === 409) {
+      sync.state = 'conflict'; sync.serverRev = e.body && e.body.rev;
+      confirmBox('Đã có bản sửa khác trên máy chủ',
+        `<p>Trong lúc bạn sửa, một thiết bị khác đã lưu số liệu (bản của máy chủ đang là lần lưu ${esc(String(sync.serverRev))}).</p>
+         <p class="small muted">“Tải bản mới nhất” sẽ nạp số liệu trên máy chủ và bỏ các thay đổi chưa lưu ở máy này.</p>`,
+        () => { pullState(); }, 'Tải bản mới nhất');
+    } else {
+      sync.state = 'offline'; sync.error = e.message; localFallback();
+    }
+    toast('Chưa lưu được lên máy chủ: ' + e.message, 'err');
+  }
+  paintChrome(); paintStamp();
+}
+
+function localFallback() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { /* hết chỗ lưu */ }
+  }, 50);
+}
+
+function mountSyncBar() {
+  const box = document.createElement('div');
+  box.className = 'sync-box';
+  box.innerHTML = '<span class="sync-chip" id="sync-chip">—</span>' +
+    '<button class="btn btn-quiet btn-sm" id="sync-push">Lưu ngay</button>' +
+    '<button class="btn btn-quiet btn-sm" id="sync-pull">Tải bản mới nhất</button>';
+  $('.top-actions').prepend(box);
+  $('#sync-push').onclick = () => { pushNow(); toast('Đang lưu lên máy chủ…', 'info'); };
+  $('#sync-pull').onclick = () => confirmBox('Tải số liệu từ máy chủ?',
+    '<p>Mọi thay đổi chưa lưu trên máy này sẽ mất và bảng quay về đúng số liệu đang có trên máy chủ.</p>',
+    () => { pullState(); }, 'Tải về');
 }
 
 /* ---------------------------------------------------------- 2. Tiện ích */
@@ -304,6 +420,7 @@ function switchView(name) {
   $('#view-title').textContent = VIEW_META[name][0];
   $('#view-sub').textContent = VIEW_META[name][1];
   render(name);
+  if (location.hash !== '#' + name) location.hash = name;
   window.scrollTo({ top: 0, behavior: 'smooth' });
   $('#sidebar').classList.remove('open');
 }
@@ -318,7 +435,16 @@ function paintChrome() {
   const t = totals(), stats = allMemberStats();
   $('#side-balance').textContent = money(t.balance);
   $('#side-source').innerHTML = 'Trích từ Excel · cập nhật ' + esc(SEED.meta.extracted_at) +
-    (PUBLIC_MODE ? '<br>Bản công khai · chỉ xem' : (S._edited ? '<br>Đã sửa trong trình duyệt' : ''));
+    (PUBLIC_MODE ? '<br>Bản công khai · chỉ xem'
+      : BACKEND ? '<br>Máy chủ: ' + esc(SYNC_LABEL[sync.state] || sync.state) + (sync.rev ? ' · lần lưu ' + sync.rev : '')
+      : (S._edited ? '<br>Đã sửa trong trình duyệt' : ''));
+  const chip = $('#sync-chip');
+  if (chip) {
+    chip.textContent = SYNC_LABEL[sync.state] || sync.state;
+    chip.className = 'sync-chip ' + (sync.state === 'synced' || sync.state === 'fresh' ? 'ok'
+      : sync.state === 'conflict' || sync.state === 'offline' ? 'bad' : 'wait');
+    const save = $('#sync-push'); if (save) save.disabled = sync.state !== 'dirty' && sync.state !== 'conflict' && sync.state !== 'offline';
+  }
   const nc = $$('.nav-count');
   nc.forEach(el => {
     const k = el.dataset.count;
@@ -333,6 +459,10 @@ function paintChrome() {
 function paintStamp() {
   $('#foot-stamp').textContent = PUBLIC_MODE
     ? 'Cập nhật số liệu: ' + SEED.meta.extracted_at + ' · bảng công khai, chỉ xem'
+    : BACKEND
+    ? (sync.state === 'synced' || sync.state === 'fresh'
+        ? 'Số liệu lưu trên máy chủ' + (sync.at ? ' · lần lưu ' + new Date(sync.at).toLocaleString('vi-VN') : '')
+        : '⚠ ' + (SYNC_LABEL[sync.state] || sync.state) + (sync.error ? ' — ' + sync.error : ''))
     : S._savedAt
     ? 'Đã lưu thay đổi lúc ' + new Date(S._savedAt).toLocaleString('vi-VN')
     : 'Chưa có thay đổi nào so với dữ liệu Excel';
@@ -825,10 +955,10 @@ function deleteTxn(id) {
     persist(); refresh(); toast('Đã xóa khỏi nhật ký', 'info');
   });
 }
-function confirmBox(title, html, onYes) {
+function confirmBox(title, html, onYes, yesLabel) {
   openModal({ title: esc(title), body: html, actions: [
     { label: 'Không', class: 'btn btn-quiet' },
-    { label: 'Đồng ý xóa', class: 'btn-danger', onClick: onYes }
+    { label: yesLabel || 'Đồng ý xóa', class: yesLabel ? 'btn' : 'btn-danger', onClick: onYes }
   ] });
 }
 
@@ -1019,7 +1149,7 @@ function renderData() {
         <span class="tiny muted">Thêm cột tháng tương lai: đặt “đến hết” xa hơn.</span></div>
       </div></div>
 
-    <div class="card"><div class="card-head"><h3>Sổ dữ liệu</h3><span class="hint">${S._fromStorage ? 'Đang dùng bản đã sửa trong trình duyệt' : 'Đang dùng nguyên bản trích từ Excel'}</span></div>
+    <div class="card"><div class="card-head"><h3>Sổ dữ liệu</h3><span class="hint">${BACKEND ? 'Đang dùng bản lưu trên máy chủ · lần lưu ' + (sync.at ? new Date(sync.at).toLocaleString('vi-VN') : 'chưa có') : S._fromStorage ? 'Đang dùng bản đã sửa trong trình duyệt' : 'Đang dùng nguyên bản trích từ Excel'}</span></div>
       <div class="card-body stack" style="gap:12px">
         <div class="row">
           <button class="btn btn-ghost" id="d-json">Xuất toàn bộ JSON</button>
@@ -1034,8 +1164,9 @@ function renderData() {
         <div class="row">
           <button class="btn btn-danger" id="d-reset">Khôi phục nguyên bản Excel</button>
         </div>
-        <div class="note">Cách làm khuyến nghị: mỗi lần sửa file Excel xong, chạy lại
-          <code>python3 tools/extract_from_excel.py</code> rồi tải lại trang; các thay đổi ghi trực tiếp trên website sẽ nằm ở nút “Xuất JSON” để bạn giữ lại trước khi nạp dữ liệu mới.</div>
+        <div class="note">${BACKEND
+          ? 'Số liệu sửa trên trang này được lưu lên máy chủ và dùng chung cho mọi thiết bị mở trang. Khi muốn nạp lại toàn bộ từ Excel: sửa file nguồn, chạy <code>python3 tools/extract_from_excel.py &amp;&amp; python3 tools/build_site.py</code> rồi cập nhật lại trang — hoặc nhanh hơn là bấm nút “Nhập từ file JSON” ở trên.'
+          : 'Cách làm khuyến nghị: mỗi lần sửa file Excel xong, chạy lại <code>python3 tools/extract_from_excel.py</code> rồi tải lại trang; các thay đổi ghi trực tiếp trên website sẽ nằm ở nút “Xuất JSON” để bạn giữ lại trước khi nạp dữ liệu mới.'}</div>
       </div></div>
 
     <div class="card"><div class="card-head"><h3>Kiểm tra chất lượng dữ liệu</h3>
@@ -1080,8 +1211,12 @@ function renderData() {
   bind('#d-import', 'onclick', () => $('#d-file').click());
   bind('#d-file', 'onchange', importJSON);
   bind('#d-reset', 'onclick', () => confirmBox('Khôi phục nguyên bản Excel?',
-    '<p>Mọi thay đổi bạn ghi trên website (hội viên, khoản thu chi, đánh dấu nộp quỹ) sẽ mất và dữ liệu quay về đúng nội dung file Excel.</p><p class="small muted">Hãy “Xuất toàn bộ JSON” trước nếu muốn giữ lại.</p>',
-    () => { clearTimeout(saveTimer); localStorage.removeItem(LS_KEY); S = blankState(); refresh(); paintStamp(); toast('Đã khôi phục dữ liệu Excel', 'ok'); }));
+    `<p>Mọi thay đổi bạn ghi trên website (hội viên, khoản thu chi, đánh dấu nộp quỹ) sẽ mất và dữ liệu quay về đúng nội dung file Excel.</p><p class="small muted">Hãy “Xuất toàn bộ JSON” trước nếu muốn giữ lại.${BACKEND ? ' Ở bản máy chủ, số liệu khôi phục này cũng được ghi đè lên bản đang lưu.</p>' : '</p>'}`,
+    () => {
+      clearTimeout(saveTimer); localStorage.removeItem(LS_KEY); S = blankState(); syncMonthInput(); refresh(); paintStamp();
+      if (BACKEND) { sync.state = 'dirty'; pushNow(); }
+      toast('Đã khôi phục dữ liệu Excel' + (BACKEND ? ' và lưu lên máy chủ' : ''), 'ok');
+    }));
 }
 
 function dateFixList() {
@@ -1142,6 +1277,12 @@ function csvCell(v) {
 function csv(rows) { return '﻿' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'); }
 function stamp() { return new Date().toISOString().slice(0, 10); }
 
+/* O chon thang nam ngoai cac khu vuc render — can ghi theo khi nap so lieu moi. */
+function syncMonthInput() {
+  const el = $('#current-month');
+  if (el) el.value = S.settings.currentMonth;
+}
+
 function exportLedgerCSV() {
   const rows = balanceLedger();
   download('CLB-Hung-Thinh-nhat-ky-thu-chi-' + stamp() + '.csv',
@@ -1179,7 +1320,7 @@ function importJSON(e) {
       const obj = JSON.parse(rd.result);
       if (!Array.isArray(obj.members) || !Array.isArray(obj.transactions)) throw new Error('Thiếu mảng members/transactions');
       S = Object.assign(blankState(), obj);
-      persist(); refresh(); paintStamp();
+      syncMonthInput(); persist(); refresh(); paintStamp();
       toast('Đã nạp ' + obj.members.length + ' hội viên, ' + obj.transactions.length + ' giao dịch', 'ok');
     } catch (err) { toast('File không hợp lệ: ' + err.message, 'err'); }
   };
@@ -1220,7 +1361,13 @@ function init() {
     return;
   }
   paintStamp();
-  switchView('dashboard');
+  const start = (location.hash || '').replace(/^#/, '');
+  switchView(VIEW_META[start] ? start : 'dashboard');
+  addEventListener('hashchange', () => {
+    const v = (location.hash || '').replace(/^#/, '');
+    if (VIEW_META[v] && v !== currentView) switchView(v);
+  });
+  if (BACKEND) { mountSyncBar(); pullState(); }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
