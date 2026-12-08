@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Bảng công khai quỹ và tình hình nộp quỹ của CLB Pickleball Hưng Thịnh — chế độ chỉ xem.">
+<title>Quản lý CLB Pickleball Hưng Thịnh</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><circle cx='16' cy='16' r='8' fill='none' stroke='%23fff' stroke-width='2'/><path d='M9 10c5 3 9 7 14 12' stroke='%23fff' stroke-width='1.5' fill='none'/></svg>">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">HB</div>
+      <div>
+        <div class="brand-name">CLB Hưng Thịnh</div>
+        <div class="brand-sub">Pickleball · Quỹ hội viên</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item is-active" data-view="dashboard">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10Zm10 8h8v-8h-8v8ZM3 21h8v-6H3v6Zm10-12h8V3h-8v6Z"/></svg>
+        <span>Tổng quan</span>
+      </button>
+      <button class="nav-item" data-view="members">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13Zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5Z"/></svg>
+        <span>Hội viên</span>
+        <em class="nav-count" data-count="members"></em>
+      </button>
+      <button class="nav-item" data-view="ledger">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v3H4V4Zm0 5h16v3H4V9Zm0 5h10v3H4v-3Zm13 0h3v6h-3v-6ZM4 19h10v-3H4v3Z" opacity=".9"/></svg>
+        <span>Thu chi &amp; tồn quỹ</span>
+        <em class="nav-count" data-count="txns"></em>
+      </button>
+      <button class="nav-item" data-view="dues">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-1V1h-4v2H8V1H4v2H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 16H5V9h14v10ZM7 11h5v5H7v-5Z"/></svg>
+        <span>Nộp quỹ &amp; công nợ</span>
+        <em class="nav-count" data-count="debtors"></em>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="side-balance">
+        <span>Tồn quỹ</span>
+        <strong id="side-balance">—</strong>
+      </div>
+      <div class="side-src" id="side-source"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="toggle-sidebar" aria-label="Mở/đóng menu">☰</button>
+      <div class="top-title">
+        <h1 id="view-title">Tổng quan</h1>
+        <p id="view-sub">Bảng kê nhanh tình hình quỹ câu lạc bộ</p>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-ghost" id="btn-print">In báo cáo</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <section class="view is-active" id="view-dashboard"></section>
+      <section class="view" id="view-members"></section>
+      <section class="view" id="view-ledger"></section>
+      <section class="view" id="view-dues"></section>
+      
+    </div>
+
+    <footer class="foot">
+      <span>Bảng công khai · trích từ sổ quỹ Excel của CLB</span>
+      <span id="foot-stamp"></span>
+    </footer>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <header class="modal-head">
+      <h2 id="modal-title">Tiêu đề</h2>
+      <button class="icon-btn" id="modal-close" aria-label="Đóng">✕</button>
+    </header>
+    <div class="modal-body" id="modal-body"></div>
+    <footer class="modal-foot" id="modal-foot"></footer>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<script src="assets/data.js"></script>
+<script>window.CLB_PUBLIC = true;</script>
+<script src="assets/app.js"></script>
+</body>
+</html>
